@@ -1,0 +1,51 @@
+name: Quiniela en vivo
+# Ventanas de sorteo (hora Argentina = UTC-3): Previa 10:15, Primera 12:00, Matutina 15:00, Vespertina 18:00, Nocturna 21:00, lun-sáb.
+# Cada corrida arranca unos minutos antes y mira quinielahoy.net cada 30 s hasta ~62 min después del sorteo.
+# Los crons de "respaldo" (10-20 min después) cubren las demoras de GitHub; si ya está todo cargado, salen enseguida.
+on:
+  schedule:
+    - cron: '5 13 * * 1-6'          # Previa     10:05 ART
+    - cron: '55 14,17,20 * * 1-6'   # Primera 11:55, Matutina 14:55, Vespertina 17:55 ART
+    - cron: '55 23 * * 1-6'         # Nocturna   20:55 ART
+    - cron: '25 13 * * 1-6'         # respaldo Previa     10:25 ART
+    - cron: '10 15,18,21 * * 1-6'   # respaldo Primera 12:10, Matutina 15:10, Vespertina 18:10 ART
+    - cron: '10 0 * * 0,2-6'        # respaldo Nocturna   21:10 ART (ya es el día siguiente en UTC)
+  workflow_dispatch:
+    inputs:
+      fecha:
+        description: 'Fecha AAAA-MM-DD (vacío = hoy)'
+        required: false
+        default: ''
+      turno:
+        description: 'Turno a forzar (Previa, Primera, Matutina, Vespertina, Nocturna); vacío = según la hora'
+        required: false
+        default: ''
+      salida:
+        description: 'Archivo de salida (quiniela.json; para pruebas usar quiniela_prueba.json)'
+        required: false
+        default: 'quiniela.json'
+      una_vez:
+        description: '1 = una sola lectura'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: quiniela-${{ github.event.inputs.salida || 'quiniela.json' }}
+  cancel-in-progress: false
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config user.name "quiniela-bot"
+          git config user.email "quiniela-bot@users.noreply.github.com"
+          python3 .github/quiniela/watch.py
+        env:
+          MAX_MIN: '72'
+          FECHA: ${{ github.event.inputs.fecha }}
+          TURNO: ${{ github.event.inputs.turno }}
+          OUT: ${{ github.event.inputs.salida || 'quiniela.json' }}
+          UNA_VEZ: ${{ github.event.inputs.una_vez }}

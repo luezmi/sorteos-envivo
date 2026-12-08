@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# Vigilante de quiniela en GitHub Actions (Lucas 08/12/2026 19:12: "de la misma manera que el turf").
+# En cada ventana de sorteo (desde la hora del sorteo hasta ~60 min después, lun-sáb) mira quinielahoy.net
+# cada 30 s y sube quiniela.json (repo sorteos-envivo) apenas aparece una cabeza o un premio nuevo.
+# Las tres páginas (Venezuela, Colorado, La Fortuna) releen ese único JSON cada 30 s.
+# Nunca inventa: solo copia lo que muestra la fuente. Un número ya cargado no se pisa (solo se llenan huecos).
+# Uruguaya: 3 cifras + miles = 1ª cifra de la cabeza de Ciudad del mismo turno (regla de Lucas 07/12).
+import json, os, re, html, subprocess, sys, time, datetime, urllib.request
+
+AR = datetime.timezone(datetime.timedelta(hours=-3))  # Argentina, sin horario de verano (no hay tzdata en Actions)
+F = os.environ.get('OUT', 'quiniela.json')
+MAX_MIN = float(os.environ.get('MAX_MIN', '70'))
+FECHA_FIJA = os.environ.get('FECHA', '').strip()       # dispatch manual: leer una fecha puntual (AAAA-MM-DD)
+TURNO_FIJO = os.environ.get('TURNO', '').strip()       # dispatch manual: forzar un turno
+UNA_VEZ = os.environ.get('UNA_VEZ', '') == '1'
+TUR = ['Previa', 'Primera', 'Matutina', 'Vespertina', 'Nocturna']
+DRAW = {'Previa': 615, 'Primera': 720, 'Matutina': 900, 'Vespertina': 1080, 'Nocturna': 1260}
+SLUG = {'Ciudad': 'ciudad', 'Provincia': 'provincia', 'Córdoba': 'cordoba', 'Santa Fe': 'santa-fe',
+        'Entre Ríos': 'entre-rios', 'Mendoza': 'mendoza', 'Uruguaya': 'montevideo'}
+SOLO = {'Uruguaya': ['Matutina', 'Nocturna']}
+FER = ['2026-12-08', '2026-12-25', '2027-01-01']
+MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+VENTANA = 62  # minutos después de la hora del sorteo
+t0 = time.time()
+
+def now(): return datetime.datetime.now(AR)
+def sh(*a): return subprocess.run(a, capture_output=True, text=True)
+
+def get(u):
+    req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36',
+                                             'Cache-Control': 'no-cache'})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        s = r.read().decode('utf-8', 'ignore')
+    return html.unescape(re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', s)))
+
+def fecha_txt(f):
+    y, m, d = map(int, f.split('-'))
+    return f'{d} de {MES[m - 1]} de {y}'
+
+def turnos_activos(n, fecha):
+    if TURNO_FIJO: return [TURNO_FIJO]
+    if fecha in FER or n.weekday() == 6: return []
+    m = n.hour * 60 + n.minute
+    out = []
+    for t, d in DRAW.items():
+        fin = d + VENTANA
+        if t == 'Nocturna' and n.weekday() == 2: fin += 60   # Santa Fe los miércoles sortea la Nocturna a las 22:00
+        if d - 10 <= m < fin: out.append(t)
+    return out
+
+def pizarra(lot, fecha, hoy):
+    """{turno: {pos: 'nnnn'}} de la página de la lotería; solo si es de la fecha pedida."""
+    slug = SLUG[lot]
+    u = f'https://quinielahoy.net/{slug}' if fecha == hoy else f'https://quinielahoy.net/resultados/{fecha}/{slug}'
+    t = get(u + ('&' if '?' in u else '?') + 'v=' + str(int(time.time())))
+    if fecha_txt(fecha) not in t: return {}
+    i = t.find(fecha_txt(fecha) + ' Hoy')
+    if i < 0: i = t.find('Resultados de Hoy')
+    if i < 0: i = t.find(fecha_txt(fecha))
+    t = t[i:]
+    j = t.find(' Quiniela de ', 200)
+    if j > 0: t = t[:j]
+    out = {}
+    heads = [(m.start(), m.group(1)) for m in re.finditer(r'\b(Previa|Primera|Matutina|Vespertina|Nocturna) \d{1,2}:\d{2} hs', t)]
+    for k, (a, tu) in enumerate(heads):
+        b = heads[k + 1][0] if k + 1 < len(heads) else len(t)
+        seg = t[a:b]
+        if 'Sin resultados' in seg: continue
+        for pm in re.finditer(r'\b(\d{1,2}) º (\d{3,4})\b', seg):
+            p = int(pm.group(1))
+            if 1 <= p <= 20: out.setdefault(tu, {})[p] = pm.group(2)
+    return out
+
+def cargar():
+    try:
+        return json.load(open(F, encoding='utf-8'))
+    except Exception:
+        return {}
+
+def unir(base, otro):
+    """Llena huecos de base con lo de otro (nunca pisa un número ya cargado)."""
+    if otro.get('fecha') != base.get('fecha'): return False
+    ch = False
+    for lot, tt in (otro.get('res') or {}).items():
+        for tu, arr in tt.items():
+            cur = base.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
+            for i, v in enumerate(arr[:20]):
+                if v and not cur[i]: cur[i] = v; ch = True
+    for lot, tt in (otro.get('cab') or {}).items():
+        for tu, v in tt.items():
+            c = base.setdefault('cab', {}).setdefault(lot, {})
+            if v and not c.get(tu): c[tu] = v; ch = True
+    return ch
+
+def paso(d):
+    n = now()
+    hoy = n.strftime('%Y-%m-%d')
+    fecha = FECHA_FIJA or hoy
+    act = turnos_activos(n, fecha)
+    if not act: return False, False
+    if d.get('fecha') != fecha:
+        d.clear(); d.update({'fecha': fecha, 'cab': {}, 'res': {}, 'fuente': 'quinielahoy.net'})
+    cambio = False
+    pend = False
+    raw = {}
+    for lot in SLUG:
+        tts = [t for t in act if t in SOLO.get(lot, TUR)]
+        if not tts: continue
+        if all(len([x for x in (d.get('res', {}).get(lot, {}).get(t) or []) if x]) == 20 for t in tts):
+            continue
+        try:
+            raw[lot] = pizarra(lot, fecha, hoy)
+        except Exception as e:
+            print('fuente', lot, e); pend = True
+    for lot, pz in raw.items():
+        for tu in act:
+            if tu not in SOLO.get(lot, TUR): continue
+            vals = pz.get(tu) or {}
+            if lot == 'Uruguaya':
+                cc = (d.get('res', {}).get('Ciudad', {}).get(tu) or [''])[0] or d.get('cab', {}).get('Ciudad', {}).get(tu, '')
+                if not cc: pend = pend or bool(vals); continue     # sin cabeza de Ciudad no se puede armar la cifra de miles
+                vals = {p: cc[0] + v[-3:] for p, v in vals.items()}
+            cur = d.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
+            for p, v in vals.items():
+                if not cur[p - 1]:
+                    cur[p - 1] = v; cambio = True
+                    if p == 1:
+                        d.setdefault('cab', {}).setdefault(lot, {})[tu] = v
+                        print(n.strftime('%H:%M:%S'), 'cabeza', lot, tu, v, flush=True)
+            if not all(cur): pend = True
+    # quitar turnos vacíos para no ensuciar
+    for lot in list(d.get('res', {})):
+        for tu in list(d['res'][lot]):
+            if not any(d['res'][lot][tu]): del d['res'][lot][tu]
+        if not d['res'][lot]: del d['res'][lot]
+    for lot in SLUG:
+        for tu in act:
+            if tu not in SOLO.get(lot, TUR): continue
+            arr = d.get('res', {}).get(lot, {}).get(tu) or []
+            if len([x for x in arr if x]) < 20: pend = True
+    return cambio, pend
+
+def publicar(d):
+    d['actualizado'] = now().strftime('%Y-%m-%d %H:%M:%S'); d['ts'] = int(time.time())
+    for intento in range(4):
+        sh('git', 'pull', '-q', '--rebase')
+        remoto = cargar()
+        unir(d, remoto)                                   # si otro proceso subió algo, se conserva
+        json.dump(d, open(F, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
+        sh('git', 'add', F)
+        if sh('git', 'diff', '--cached', '--quiet').returncode == 0: return
+        sh('git', 'commit', '-q', '-m', 'Quiniela ' + d['actualizado'])
+        if sh('git', 'push', '-q').returncode == 0:
+            print('subido', d['actualizado'], flush=True); return
+        sh('git', 'reset', '-q', '--soft', 'HEAD~1')
+    print('no se pudo subir', flush=True)
+
+d = cargar()
+sh('git', 'pull', '-q', '--rebase')
+d2 = cargar()
+if d2.get('fecha') == d.get('fecha'): unir(d, d2)
+while time.time() - t0 < MAX_MIN * 60:
+    try:
+        cambio, seguir = paso(d)
+        if cambio: publicar(d)
+        else:
+            # si alguien pisó quiniela.json (p. ej. un push forzado), se restituye lo nuestro
+            sh('git', 'pull', '-q', '--rebase'); r = cargar()
+            if d.get('fecha') and r != d and r.get('fecha') in (None, d.get('fecha')):
+                tmp = json.loads(json.dumps(r)) if r else {'fecha': d['fecha']}
+                if not r or unir(tmp, d): publicar(d)
+    except Exception as e:
+        print('error', e, flush=True); seguir = True
+    if UNA_VEZ: break
+    if not seguir:
+        print('nada pendiente en esta ventana', flush=True); break
+    time.sleep(30)
