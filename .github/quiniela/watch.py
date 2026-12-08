@@ -71,6 +71,24 @@ def pizarra(lot, fecha, hoy):
             if 1 <= p <= 20: out.setdefault(tu, {})[p] = pm.group(2)
     return out
 
+def portada(fecha):
+    """Cabezas de hoy desde la portada (bloque 'Resultados de Hoy', la misma fuente que usa cabezas_now.py)."""
+    q = get('https://quinielahoy.net/?v=' + str(int(time.time())))
+    i = q.find('Resultados de Hoy')
+    if i < 0 or fecha_txt(fecha) not in q[i:i + 120]: return {}
+    q = q[i:i + 6000]; out = {}
+    names = ['Ciudad', 'Provincia', 'Córdoba', 'Santa Fe', 'Entre Ríos', 'Mendoza', 'Montevideo']
+    for nm in names:
+        a = q.find(nm + ' ' if nm != 'Montevideo' else 'Montevideo UY')
+        if a < 0: continue
+        cand = [q.find(x, a + 5) for x in names + ['Chaco', 'Quiniela Hoy en'] if q.find(x, a + 5) > a]
+        seg = q[a:min(cand) if cand else len(q)]
+        key = 'Uruguaya' if nm == 'Montevideo' else nm
+        for tu in TUR:
+            m = re.search(tu + r' (\d{3,4})\b', seg)
+            if m: out.setdefault(key, {})[tu] = m.group(1)
+    return out
+
 def cargar():
     try:
         return json.load(open(F, encoding='utf-8'))
@@ -112,6 +130,14 @@ def paso(d):
             raw[lot] = pizarra(lot, fecha, hoy)
         except Exception as e:
             print('fuente', lot, e); pend = True
+    if fecha == hoy:
+        try:
+            for lot, tt in portada(fecha).items():
+                for tu, v in tt.items():
+                    if tu in act and lot in SLUG:
+                        raw.setdefault(lot, {}).setdefault(tu, {}).setdefault(1, v)
+        except Exception as e:
+            print('portada', e)
     for lot, pz in raw.items():
         for tu in act:
             if tu not in SOLO.get(lot, TUR): continue
