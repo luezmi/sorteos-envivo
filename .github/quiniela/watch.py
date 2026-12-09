@@ -108,6 +108,8 @@ def unir(base, otro):
             cur = base.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
             for i, v in enumerate(arr[:20]):
                 if v and not cur[i]: cur[i] = v; ch = True
+    for tu, l in (otro.get('letras') or {}).items():
+        if l and not base.setdefault('letras', {}).get(tu): base['letras'][tu] = l; ch = True
     for lot, tt in (otro.get('cab') or {}).items():
         for tu, v in tt.items():
             c = base.setdefault('cab', {}).setdefault(lot, {})
@@ -159,6 +161,10 @@ def paso(d):
     # todas las fuentes en paralelo (8 s c/u); si una falla se sigue con las demás
     res, err = FU.todas(fecha, lots, extra={'quinielahoy': lambda: qh_todo(fecha, hoy, lots)})
     for k, v in err.items(): print('fuente', k, 'falló:', v, flush=True); pend = True
+    for tu, l in list(FU.LETRAS.items()):   # Lucas 09/12: letras de Ciudad desde LOTBA, apenas salen
+        if tu in act and d.setdefault('letras', {}).get(tu) != l:
+            d['letras'][tu] = l; cambio = True
+            print(now().strftime('%H:%M:%S'), 'letras Ciudad', tu, l, flush=True)
     seg = FU.consenso(res)            # solo cifras seguras (oficial sola; agregador solo si coincide con otra fuente)
     for lot in SLUG:
         if lot not in lots: continue
@@ -192,6 +198,8 @@ def paso(d):
             if not any(d['res'][lot][tu]): del d['res'][lot][tu]
         if not d['res'][lot]: del d['res'][lot]
     pend2 = False
+    for tu in act:
+        if not (d.get('letras') or {}).get(tu): pend2 = True
     for lot in SLUG:
         for tu in act:
             if tu not in SOLO.get(lot, TUR): continue

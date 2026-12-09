@@ -49,6 +49,7 @@ LOTBA = 'https://quiniela.loteriadelaciudad.gob.ar'
 JUR = {'51': 'Ciudad', '53': 'Provincia', '72': 'Santa Fe', '55': 'Córdoba', '59': 'Entre Ríos', '64': 'Mendoza', '0': 'Uruguaya'}
 MOD = {'PREV': 'Previa', 'PRIM': 'Primera', 'MATU': 'Matutina', 'VESP': 'Vespertina', 'NOCT': 'Nocturna'}
 _lotba_base = [0]
+LETRAS = {}  # Lucas 09/12: letras de Ciudad por turno, del JSON oficial de LOTBA
 
 
 def _lotba_sorteo(n):
@@ -74,6 +75,8 @@ def lotba(fecha):
             if s.get('fecha') != f2 or s.get('modalidad') not in MOD: continue
             _lotba_base[0] = max(_lotba_base[0], int(s.get('sorteo') or n))
             tu = MOD[s['modalidad']]
+            _l = str(s.get('letras') or '').strip().upper()
+            if re.fullmatch(r'[A-Z]{4}', _l): LETRAS[tu] = _l
             for jid, j in (s.get('jurisdicciones') or {}).items():
                 lot = JUR.get(str(jid))
                 if not lot: continue
