@@ -191,12 +191,16 @@ def paso(d):
         for tu in list(d['res'][lot]):
             if not any(d['res'][lot][tu]): del d['res'][lot][tu]
         if not d['res'][lot]: del d['res'][lot]
+    pend2 = False
     for lot in SLUG:
         for tu in act:
             if tu not in SOLO.get(lot, TUR): continue
+            # Lucas 09/12: los miércoles la Nocturna de Santa Fe sale a las 22:00; antes de esa hora
+            # no se espera colgado: la corrida termina y la toma la corrida de las 22:05.
+            if lot == 'Santa Fe' and tu == 'Nocturna' and n.weekday() == 2 and n.hour < 22: continue
             arr = d.get('res', {}).get(lot, {}).get(tu) or []
-            if len([x for x in arr if x]) < 20: pend = True
-    return cambio, pend
+            if len([x for x in arr if x]) < 20: pend2 = True
+    return cambio, pend2
 
 def publicar(d):
     d['actualizado'] = now().strftime('%Y-%m-%d %H:%M:%S'); d['ts'] = int(time.time())
