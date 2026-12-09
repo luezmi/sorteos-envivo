@@ -10,6 +10,8 @@ on:
     - cron: '25 13 * * 1-6'         # respaldo Previa     10:25 ART
     - cron: '10 15,18,21 * * 1-6'   # respaldo Primera 12:10, Matutina 15:10, Vespertina 18:10 ART
     - cron: '10 0 * * 0,2-6'        # respaldo Nocturna   21:10 ART (ya es el día siguiente en UTC)
+    - cron: '5 1 * * 4'             # miércoles: Nocturna de Santa Fe (22:00 ART) -> corrida 22:05 ART
+    - cron: '25 1 * * 4'            # respaldo Santa Fe miércoles 22:25 ART
   workflow_dispatch:
     inputs:
       fecha:
