@@ -3,9 +3,13 @@
 # En cada ventana de sorteo (desde la hora del sorteo hasta ~60 min después, lun-sáb) mira quinielahoy.net
 # cada 30 s y sube quiniela.json (repo sorteos-envivo) apenas aparece una cabeza o un premio nuevo.
 # Las tres páginas (Venezuela, Colorado, La Fortuna) releen ese único JSON cada 30 s.
+# Desde 09/12/2026 además lee en paralelo fuentes.py: extracto OFICIAL de LOTBA (7 loterías), portada oficial de Provincia,
+# tujugada (Mendoza vale sola), vivitusuerte y dejugadas (estos solo si coinciden con otra fuente).
 # Nunca inventa: solo copia lo que muestra la fuente. Un número ya cargado no se pisa (solo se llenan huecos).
 # Uruguaya: 3 cifras + miles = 1ª cifra de la cabeza de Ciudad del mismo turno (regla de Lucas 07/12).
 import json, os, re, html, subprocess, sys, time, datetime, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fuentes as FU   # lectores extra (oficiales LOTBA/Provincia + agregadores), 09/12/2026
 
 AR = datetime.timezone(datetime.timedelta(hours=-3))  # Argentina, sin horario de verano (no hay tzdata en Actions)
 F = os.environ.get('OUT', 'quiniela.json')
@@ -29,7 +33,7 @@ def sh(*a): return subprocess.run(a, capture_output=True, text=True)
 def get(u):
     req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36',
                                              'Cache-Control': 'no-cache'})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=8) as r:
         s = r.read().decode('utf-8', 'ignore')
     return html.unescape(re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', s)))
 
@@ -110,6 +114,30 @@ def unir(base, otro):
             if v and not c.get(tu): c[tu] = v; ch = True
     return ch
 
+def qh_todo(fecha, hoy, lots):
+    """quinielahoy.net (pizarras por lotería en paralelo + portada de hoy) como una fuente más."""
+    from concurrent.futures import ThreadPoolExecutor
+    out = {}
+    with ThreadPoolExecutor(len(lots) + 1) as ex:
+        fs = {lot: ex.submit(pizarra, lot, fecha, hoy) for lot in lots}
+        fp = ex.submit(portada, fecha) if fecha == hoy else None
+        for lot, f in fs.items():
+            try:
+                r = f.result()
+                if r: out[lot] = r
+            except Exception as e:
+                print('quinielahoy', lot, e)
+        if fp:
+            try:
+                for lot, tt in fp.result().items():
+                    if lot in lots:
+                        for tu, v in tt.items(): out.setdefault(lot, {}).setdefault(tu, {}).setdefault(1, v)
+            except Exception as e:
+                print('portada', e)
+    return out
+
+AVISADO = set()
+
 def paso(d):
     n = now()
     hoy = n.strftime('%Y-%m-%d')
@@ -120,39 +148,43 @@ def paso(d):
         d.clear(); d.update({'fecha': fecha, 'cab': {}, 'res': {}, 'fuente': 'quinielahoy.net'})
     cambio = False
     pend = False
-    raw = {}
+    lots = []
     for lot in SLUG:
         tts = [t for t in act if t in SOLO.get(lot, TUR)]
         if not tts: continue
         if all(len([x for x in (d.get('res', {}).get(lot, {}).get(t) or []) if x]) == 20 for t in tts):
             continue
-        try:
-            raw[lot] = pizarra(lot, fecha, hoy)
-        except Exception as e:
-            print('fuente', lot, e); pend = True
-    if fecha == hoy:
-        try:
-            for lot, tt in portada(fecha).items():
-                for tu, v in tt.items():
-                    if tu in act and lot in SLUG:
-                        raw.setdefault(lot, {}).setdefault(tu, {}).setdefault(1, v)
-        except Exception as e:
-            print('portada', e)
-    for lot, pz in raw.items():
+        lots.append(lot)
+    if not lots: return False, False
+    # todas las fuentes en paralelo (8 s c/u); si una falla se sigue con las demás
+    res, err = FU.todas(fecha, lots, extra={'quinielahoy': lambda: qh_todo(fecha, hoy, lots)})
+    for k, v in err.items(): print('fuente', k, 'falló:', v, flush=True); pend = True
+    seg = FU.consenso(res)            # solo cifras seguras (oficial sola; agregador solo si coincide con otra fuente)
+    for lot in SLUG:
+        if lot not in lots: continue
         for tu in act:
             if tu not in SOLO.get(lot, TUR): continue
-            vals = pz.get(tu) or {}
+            vals = (seg.get(lot) or {}).get(tu) or {}
             if lot == 'Uruguaya':
                 cc = (d.get('res', {}).get('Ciudad', {}).get(tu) or [''])[0] or d.get('cab', {}).get('Ciudad', {}).get(tu, '')
                 if not cc: pend = pend or bool(vals); continue     # sin cabeza de Ciudad no se puede armar la cifra de miles
-                vals = {p: cc[0] + v[-3:] for p, v in vals.items()}
+                vals = {p: (cc[0] + v[-3:], src) for p, (v, src) in vals.items()}
             cur = d.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
-            for p, v in vals.items():
+            nuevos = {}
+            for p, (v, src) in sorted(vals.items()):
+                if not 1 <= p <= 20: continue
                 if not cur[p - 1]:
-                    cur[p - 1] = v; cambio = True
+                    cur[p - 1] = v; cambio = True; nuevos.setdefault(src, []).append(p)
                     if p == 1:
                         d.setdefault('cab', {}).setdefault(lot, {})[tu] = v
-                        print(n.strftime('%H:%M:%S'), 'cabeza', lot, tu, v, flush=True)
+                        d.setdefault('origen', {}).setdefault(lot, {})[tu] = src
+                        print(now().strftime('%H:%M:%S'), 'cabeza', lot, tu, v, 'fuente', src, flush=True)
+                elif cur[p - 1][-3:] != v[-3:] and src in ('lotba', 'gba') and (lot, tu, p) not in AVISADO:
+                    AVISADO.add((lot, tu, p))
+                    print('DIFERENCIA', lot, tu, p, 'cargado', cur[p - 1], 'oficial', v, '(no se pisa)', flush=True)
+            for src, ps in nuevos.items():
+                print(now().strftime('%H:%M:%S'), lot, tu, 'premios', ps, 'fuente', src,
+                      '(%d/20)' % len([x for x in cur if x]), flush=True)
             if not all(cur): pend = True
     # quitar turnos vacíos para no ensuciar
     for lot in list(d.get('res', {})):
