@@ -189,6 +189,7 @@ def dejugadas(fecha):
     for lid, lot in DJ_ID.items():
         for mk, tu in DJ_MOM.items():
             v = str((j.get('datos', {}).get(lid) or {}).get(mk, ''))
+            if re.fullmatch(r'\d{5}', v): v = v[-4:]  # Córdoba 5 cifras: cabeza = 4 últimas (Lucas 09/12/2026)
             if re.fullmatch(r'\d{3,4}', v): out.setdefault(lot, {})[tu] = {1: v}
     return out
 
