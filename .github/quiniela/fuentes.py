@@ -269,3 +269,22 @@ if __name__ == '__main__':
     for l, tt in c.items():
         for t, pp in tt.items():
             print(l, t, pp.get(1), len(pp))
+
+
+NT_TU = {'previa': 'Previa', 'primera': 'Primera', 'matutina': 'Matutina', 'vespertina': 'Vespertina', 'nocturna': 'Nocturna'}
+
+def notitimba_letras(fecha):
+    """Lucas 11/12: letras de Ciudad PROVISORIAS desde ennotitimba (solo si LOTBA todavía no las tiene).
+    Devuelve {turno: (letras, cabeza_ciudad)} solo si el JSON es de la fecha pedida."""
+    try:
+        d = json.loads(_raw('https://www.ennotitimba.com/datos/hoy.json', 10))
+    except Exception:
+        return {}
+    if d.get('fecha') != fecha: return {}
+    out = {}
+    for f in d.get('filas') or []:
+        if f.get('id') != 'nacional': continue
+        for k, c in (f.get('c') or {}).items():
+            l = str((c or {}).get('l') or '').strip().upper(); n = (c or {}).get('n') or ['']
+            if k in NT_TU and re.fullmatch(r'[A-Z]{4}', l): out[NT_TU[k]] = (l, str(n[0] or ''))
+    return out

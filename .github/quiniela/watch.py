@@ -108,8 +108,14 @@ def unir(base, otro):
             cur = base.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
             for i, v in enumerate(arr[:20]):
                 if v and not cur[i]: cur[i] = v; ch = True
+    bp = base.setdefault('letras_prov', {}); op = otro.get('letras_prov') or {}
     for tu, l in (otro.get('letras') or {}).items():
-        if l and not base.setdefault('letras', {}).get(tu): base['letras'][tu] = l; ch = True
+        if not l: continue
+        if not base.setdefault('letras', {}).get(tu):
+            base['letras'][tu] = l; ch = True
+            if op.get(tu): bp[tu] = True
+        elif bp.get(tu) and not op.get(tu):
+            base['letras'][tu] = l; bp.pop(tu, None); ch = True     # la oficial reemplaza a la provisoria
     for lot, tt in (otro.get('cab') or {}).items():
         for tu, v in tt.items():
             c = base.setdefault('cab', {}).setdefault(lot, {})
@@ -157,7 +163,10 @@ def paso(d):
         if all(len([x for x in (d.get('res', {}).get(lot, {}).get(t) or []) if x]) == 20 for t in tts):
             continue
         lots.append(lot)
-    if not lots: return False, False
+    if not lots:
+        # números completos: se sigue consultando LOTBA solo si faltan letras o son provisorias (Lucas 11/12)
+        if any(not (d.get('letras') or {}).get(t) or (d.get('letras_prov') or {}).get(t) for t in act): lots = ['Ciudad']
+        else: return False, False
     # todas las fuentes en paralelo (8 s c/u); si una falla se sigue con las demás
     res, err = FU.todas(fecha, lots, extra={'quinielahoy': lambda: qh_todo(fecha, hoy, lots)})
     for k, v in err.items(): print('fuente', k, 'falló:', v, flush=True); pend = True
@@ -165,6 +174,18 @@ def paso(d):
         if tu in act and d.setdefault('letras', {}).get(tu) != l:
             d['letras'][tu] = l; cambio = True
             print(now().strftime('%H:%M:%S'), 'letras Ciudad', tu, l, flush=True)
+        if tu in act and (d.get('letras_prov') or {}).pop(tu, None):
+            cambio = True; print(now().strftime('%H:%M:%S'), 'letras', tu, 'confirmadas por LOTBA', l, flush=True)
+    # Lucas 11/12: si LOTBA todavía no las publicó, letras provisorias de ennotitimba (candado: su cabeza de
+    # Ciudad tiene que coincidir con la nuestra del mismo turno); se reemplazan cuando sale la oficial.
+    falta_l = [tu for tu in act if not (d.get('letras') or {}).get(tu)]
+    if falta_l:
+        for tu, (l, cab) in FU.notitimba_letras(fecha).items():
+            if tu not in falta_l: continue
+            nuestra = (d.get('cab', {}).get('Ciudad', {}) or {}).get(tu, '')
+            if not nuestra or cab != nuestra: continue
+            d.setdefault('letras', {})[tu] = l; d.setdefault('letras_prov', {})[tu] = True; cambio = True
+            print(now().strftime('%H:%M:%S'), 'letras PROVISORIAS ennotitimba', tu, l, flush=True)
     seg = FU.consenso(res)            # solo cifras seguras (oficial sola; agregador solo si coincide con otra fuente)
     for lot in SLUG:
         if lot not in lots: continue
@@ -199,7 +220,7 @@ def paso(d):
         if not d['res'][lot]: del d['res'][lot]
     pend2 = False
     for tu in act:
-        if not (d.get('letras') or {}).get(tu): pend2 = True
+        if not (d.get('letras') or {}).get(tu) or (d.get('letras_prov') or {}).get(tu): pend2 = True
     for lot in SLUG:
         for tu in act:
             if tu not in SOLO.get(lot, TUR): continue
