@@ -51,3 +51,4 @@ jobs:
           TURNO: ${{ github.event.inputs.turno }}
           OUT: ${{ github.event.inputs.salida || 'quiniela.json' }}
           UNA_VEZ: ${{ github.event.inputs.una_vez }}
+          CF_WRITE_KEY: ${{ secrets.CF_WRITE_KEY }}

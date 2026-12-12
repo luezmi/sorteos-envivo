@@ -231,8 +231,19 @@ def paso(d):
             if len([x for x in arr if x]) < 20: pend2 = True
     return cambio, pend2
 
+CF_W = 'https://quiniela.elegitagencia.workers.dev/'   # Lucas 12/12: números al segundo vía Cloudflare (GitHub queda de respaldo)
+def cf_put(d):
+    k = os.environ.get('CF_WRITE_KEY')
+    if not k: return
+    try:
+        req = urllib.request.Request(CF_W + F, method='PUT', data=json.dumps(d, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
+                                     headers={'X-Key': k, 'Content-Type': 'application/json', 'User-Agent': 'quiniela-bot'})
+        with urllib.request.urlopen(req, timeout=8) as r: print('cloudflare', r.status, flush=True)
+    except Exception as e: print('cloudflare error', e, flush=True)
+
 def publicar(d):
     d['actualizado'] = now().strftime('%Y-%m-%d %H:%M:%S'); d['ts'] = int(time.time())
+    cf_put(d)                                             # primero Cloudflare (se ve al segundo), después GitHub
     for intento in range(4):
         sh('git', 'pull', '-q', '--rebase')
         remoto = cargar()
