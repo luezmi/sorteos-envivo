@@ -1,6 +1,6 @@
 name: Quiniela en vivo
 # Ventanas de sorteo (hora Argentina = UTC-3): Previa 10:15, Primera 12:00, Matutina 15:00, Vespertina 18:00, Nocturna 21:00, lun-sáb.
-# Cada corrida arranca unos minutos antes y mira quinielahoy.net cada 30 s hasta ~62 min después del sorteo.
+# Cada corrida arranca unos minutos antes y mira quinielahoy.net cada 7 s (Lucas 12/12; antes 30 s) hasta ~62 min después del sorteo.
 # Los crons de "respaldo" (10-20 min después) cubren las demoras de GitHub; si ya está todo cargado, salen enseguida.
 on:
   schedule:

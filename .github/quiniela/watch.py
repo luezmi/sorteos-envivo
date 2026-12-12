@@ -22,6 +22,11 @@ DRAW = {'Previa': 615, 'Primera': 720, 'Matutina': 900, 'Vespertina': 1080, 'Noc
 SLUG = {'Ciudad': 'ciudad', 'Provincia': 'provincia', 'Córdoba': 'cordoba', 'Santa Fe': 'santa-fe',
         'Entre Ríos': 'entre-rios', 'Mendoza': 'mendoza', 'Uruguaya': 'montevideo'}
 SOLO = {'Uruguaya': ['Matutina', 'Nocturna']}
+def solo(lot):
+    # Lucas 12/12: los sábados Uruguay sortea solo la Nocturna (en la Matutina no se la espera)
+    f = FECHA_FIJA or now().strftime('%Y-%m-%d')
+    if lot == 'Uruguaya' and datetime.date.fromisoformat(f).weekday() == 5: return ['Nocturna']
+    return SOLO.get(lot, TUR)
 FER = ['2026-12-08', '2026-12-25', '2027-01-01']
 MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 VENTANA = 62  # minutos después de la hora del sorteo
@@ -158,7 +163,7 @@ def paso(d):
     pend = False
     lots = []
     for lot in SLUG:
-        tts = [t for t in act if t in SOLO.get(lot, TUR)]
+        tts = [t for t in act if t in solo(lot)]
         if not tts: continue
         if all(len([x for x in (d.get('res', {}).get(lot, {}).get(t) or []) if x]) == 20 for t in tts):
             continue
@@ -190,7 +195,7 @@ def paso(d):
     for lot in SLUG:
         if lot not in lots: continue
         for tu in act:
-            if tu not in SOLO.get(lot, TUR): continue
+            if tu not in solo(lot): continue
             vals = (seg.get(lot) or {}).get(tu) or {}
             if lot == 'Uruguaya':
                 cc = (d.get('res', {}).get('Ciudad', {}).get(tu) or [''])[0] or d.get('cab', {}).get('Ciudad', {}).get(tu, '')
@@ -223,7 +228,7 @@ def paso(d):
         if not (d.get('letras') or {}).get(tu) or (d.get('letras_prov') or {}).get(tu): pend2 = True
     for lot in SLUG:
         for tu in act:
-            if tu not in SOLO.get(lot, TUR): continue
+            if tu not in solo(lot): continue
             # Lucas 09/12: los miércoles la Nocturna de Santa Fe sale a las 22:00; antes de esa hora
             # no se espera colgado: la corrida termina y la toma la corrida de las 22:05.
             if lot == 'Santa Fe' and tu == 'Nocturna' and n.weekday() == 2 and n.hour < 22: continue
@@ -276,4 +281,4 @@ while time.time() - t0 < MAX_MIN * 60:
     if UNA_VEZ: break
     if not seguir:
         print('nada pendiente en esta ventana', flush=True); break
-    time.sleep(30)
+    time.sleep(int(os.environ.get('PASO', '7')))   # Lucas 12/12: cada 7 s (antes 30)
