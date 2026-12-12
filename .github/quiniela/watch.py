@@ -249,7 +249,9 @@ def cf_put(d):
 def publicar(d):
     d['actualizado'] = now().strftime('%Y-%m-%d %H:%M:%S'); d['ts'] = int(time.time())
     for intento in range(4):
-        sh('git', 'pull', '-q', '--rebase')
+        # 12/12: arranque limpio en cada intento (antes, tras un push rechazado quedaba el índice sucio / rebase trabado
+        # y el pull --rebase fallaba para siempre: GitHub dejó de recibir datos a las 10:23:47 mientras Cloudflare seguía)
+        sh('git', 'rebase', '--abort'); sh('git', 'fetch', '-q', 'origin'); sh('git', 'reset', '-q', '--hard', '@{u}')
         remoto = cargar()
         unir(d, remoto)                                   # si otro proceso subió algo, se conserva
         if intento == 0: cf_put(d)                        # primero Cloudflare (se ve al segundo), después GitHub
@@ -259,7 +261,7 @@ def publicar(d):
         sh('git', 'commit', '-q', '-m', 'Quiniela ' + d['actualizado'])
         if sh('git', 'push', '-q').returncode == 0:
             print('subido', d['actualizado'], flush=True); return
-        sh('git', 'reset', '-q', '--soft', 'HEAD~1')
+        time.sleep(1 + intento)
     print('no se pudo subir', flush=True)
 
 d = cargar()
@@ -272,7 +274,7 @@ while time.time() - t0 < MAX_MIN * 60:
         if cambio: publicar(d)
         else:
             # si alguien pisó quiniela.json (p. ej. un push forzado), se restituye lo nuestro
-            sh('git', 'pull', '-q', '--rebase'); r = cargar()
+            sh('git', 'rebase', '--abort'); sh('git', 'fetch', '-q', 'origin'); sh('git', 'reset', '-q', '--hard', '@{u}'); r = cargar()
             if d.get('fecha') and r != d and r.get('fecha') in (None, d.get('fecha')):
                 tmp = json.loads(json.dumps(r)) if r else {'fecha': d['fecha']}
                 if not r or unir(tmp, d): publicar(d)
