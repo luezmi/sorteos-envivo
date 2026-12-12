@@ -243,11 +243,11 @@ def cf_put(d):
 
 def publicar(d):
     d['actualizado'] = now().strftime('%Y-%m-%d %H:%M:%S'); d['ts'] = int(time.time())
-    cf_put(d)                                             # primero Cloudflare (se ve al segundo), después GitHub
     for intento in range(4):
         sh('git', 'pull', '-q', '--rebase')
         remoto = cargar()
         unir(d, remoto)                                   # si otro proceso subió algo, se conserva
+        if intento == 0: cf_put(d)                        # primero Cloudflare (se ve al segundo), después GitHub
         json.dump(d, open(F, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
         sh('git', 'add', F)
         if sh('git', 'diff', '--cached', '--quiet').returncode == 0: return
