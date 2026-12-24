@@ -12,6 +12,7 @@ on:
     - cron: '10 0 * * 0,2-6'        # respaldo Nocturna   21:10 ART (ya es el día siguiente en UTC)
     - cron: '5 1 * * 4'             # miércoles: Nocturna de Santa Fe (22:00 ART) -> corrida 22:05 ART
     - cron: '25 1 * * 4'            # respaldo Santa Fe miércoles 22:25 ART
+    - cron: '52 15 24,31 12 *'      # Lucas 24/12: horario especial 24/12 y 31/12, Primera 13:00 ART -> corrida 12:52 ART
   workflow_dispatch:
     inputs:
       fecha:
@@ -38,7 +39,7 @@ concurrency:
 jobs:
   vigilar:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 150   # 24/12: en día especial puede esperar hasta 70 min la ventana antes de vigilar
     steps:
       - uses: actions/checkout@v4
       - run: |

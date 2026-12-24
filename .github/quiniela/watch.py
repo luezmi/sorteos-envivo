@@ -22,7 +22,23 @@ DRAW = {'Previa': 615, 'Primera': 720, 'Matutina': 900, 'Vespertina': 1080, 'Noc
 SLUG = {'Ciudad': 'ciudad', 'Provincia': 'provincia', 'Córdoba': 'cordoba', 'Santa Fe': 'santa-fe',
         'Entre Ríos': 'entre-rios', 'Mendoza': 'mendoza', 'Uruguaya': 'montevideo'}
 SOLO = {'Uruguaya': ['Matutina', 'Nocturna']}
+# Lucas 24/12/2026: horario especial 24/12 y 31/12 (programa oficial LOTBA / Lotería de Santa Fe): Previa 10:15,
+# Primera 13:00, Nocturna 15:00; no hay Matutina ni Vespertina. Uruguay (cód. 4) solo en la Nocturna. Mendoza hace su
+# "Matutina" propia a las 15:00 -> se guarda en la columna Nocturna. Los demás días no cambian.
+ESPECIALES = {'2026-12-24', '2026-12-31'}
+DRAW_ESP = {'Previa': 615, 'Primera': 780, 'Nocturna': 900}
+def es_esp(): return (FECHA_FIJA or now().strftime('%Y-%m-%d')) in ESPECIALES
+def norm_esp(data):
+    """{lot: {tu: x}}: en día especial lo rotulado Matutina pasa a Nocturna (si está vacía); fuera Matutina/Vespertina."""
+    if not es_esp() or not isinstance(data, dict): return data
+    for lot in list(data):
+        tt = data[lot]
+        if not isinstance(tt, dict): continue
+        if tt.get('Matutina') and not tt.get('Nocturna'): tt['Nocturna'] = tt['Matutina']
+        tt.pop('Matutina', None); tt.pop('Vespertina', None)
+    return data
 def solo(lot):
+    if es_esp(): return ['Nocturna'] if lot == 'Uruguaya' else list(DRAW_ESP)
     # Lucas 12/12: los sábados Uruguay sortea solo la Nocturna (en la Matutina no se la espera)
     f = FECHA_FIJA or now().strftime('%Y-%m-%d')
     if lot == 'Uruguaya' and datetime.date.fromisoformat(f).weekday() == 5: return ['Nocturna']
@@ -51,9 +67,10 @@ def turnos_activos(n, fecha):
     if fecha in FER or n.weekday() == 6: return []
     m = n.hour * 60 + n.minute
     out = []
-    for t, d in DRAW.items():
+    esp = fecha in ESPECIALES
+    for t, d in (DRAW_ESP if esp else DRAW).items():
         fin = d + VENTANA
-        if t == 'Nocturna' and n.weekday() == 2: fin += 60   # Santa Fe los miércoles sortea la Nocturna a las 22:00
+        if not esp and t == 'Nocturna' and n.weekday() == 2: fin += 60   # Santa Fe los miércoles sortea la Nocturna a las 22:00
         if d - 10 <= m < fin: out.append(t)
     return out
 
@@ -174,6 +191,9 @@ def paso(d):
         else: return False, False
     # todas las fuentes en paralelo (8 s c/u); si una falla se sigue con las demás
     res, err = FU.todas(fecha, lots, extra={'quinielahoy': lambda: qh_todo(fecha, hoy, lots)})
+    for _src in res.values(): norm_esp(_src)   # Lucas 24/12: horario especial
+    if es_esp():
+        for _tu in ('Matutina', 'Vespertina'): FU.LETRAS.pop(_tu, None)
     for k, v in err.items(): print('fuente', k, 'falló:', v, flush=True); pend = True
     for tu, l in list(FU.LETRAS.items()):   # Lucas 09/12: letras de Ciudad desde LOTBA, apenas salen
         if tu in act and d.setdefault('letras', {}).get(tu) != l:
@@ -186,6 +206,8 @@ def paso(d):
     falta_l = [tu for tu in act if not (d.get('letras') or {}).get(tu)]
     if falta_l:
         for tu, (l, cab) in FU.notitimba_letras(fecha).items():
+            if es_esp() and tu == 'Vespertina': continue
+            if es_esp() and tu == 'Matutina': tu = 'Nocturna'   # 24/12: la de las 15 puede venir rotulada Matutina
             if tu not in falta_l: continue
             nuestra = (d.get('cab', {}).get('Ciudad', {}) or {}).get(tu, '')
             if not nuestra or cab != nuestra: continue
@@ -231,7 +253,7 @@ def paso(d):
             if tu not in solo(lot): continue
             # Lucas 09/12: los miércoles la Nocturna de Santa Fe sale a las 22:00; antes de esa hora
             # no se espera colgado: la corrida termina y la toma la corrida de las 22:05.
-            if lot == 'Santa Fe' and tu == 'Nocturna' and n.weekday() == 2 and n.hour < 22: continue
+            if lot == 'Santa Fe' and tu == 'Nocturna' and n.weekday() == 2 and n.hour < 22 and not es_esp(): continue
             arr = d.get('res', {}).get(lot, {}).get(tu) or []
             if len([x for x in arr if x]) < 20: pend2 = True
     return cambio, pend2
@@ -264,6 +286,15 @@ def publicar(d):
         time.sleep(1 + intento)
     print('no se pudo subir', flush=True)
 
+# Lucas 24/12: en día especial, si arranca hasta 70 min antes de un sorteo (p. ej. el disparo de las 12:00 para la
+# Primera de las 13:00), espera la ventana en vez de salir, y el tope MAX_MIN cuenta desde ahí.
+if not TURNO_FIJO and es_esp():
+    _n = now(); _m = _n.hour * 60 + _n.minute
+    _prox = [d for d in DRAW_ESP.values() if _m < d - 10 <= _m + 70]
+    if _prox and not turnos_activos(_n, FECHA_FIJA or _n.strftime('%Y-%m-%d')):
+        _w = (_prox[0] - 10 - _m) * 60 - _n.second
+        print('día especial: espero', _w // 60, 'min hasta la ventana', flush=True)
+        time.sleep(max(0, _w)); t0 = time.time()
 d = cargar()
 sh('git', 'pull', '-q', '--rebase')
 d2 = cargar()
