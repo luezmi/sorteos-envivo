@@ -222,7 +222,16 @@ def paso(d):
             if lot == 'Uruguaya':
                 cc = (d.get('res', {}).get('Ciudad', {}).get(tu) or [''])[0] or d.get('cab', {}).get('Ciudad', {}).get(tu, '')
                 if not cc: pend = pend or bool(vals); continue     # sin cabeza de Ciudad no se puede armar la cifra de miles
-                vals = {p: (cc[0] + v[-3:], src) for p, (v, src) in vals.items()}
+                # 29/12: la cifra de miles es la del premio de Ciudad en la MISMA posición (antes usaba la cabeza para los 20;
+                # Uruguaya Matutina 29-12 salió 3776... y la oficial LOTBA era 1776...). La oficial (lotba, 4 cifras) va tal cual.
+                cr = d.get('res', {}).get('Ciudad', {}).get(tu) or []
+                _v2 = {}
+                for p, (v, src) in vals.items():
+                    if src == 'lotba' and len(v) == 4: _v2[p] = (v, src); continue
+                    c = (cr[p - 1] if 0 < p <= len(cr) else '') or (cc if p == 1 else '')
+                    if c: _v2[p] = (c[0] + v[-3:], src)
+                    else: pend = True     # falta ese premio de Ciudad: se arma en la próxima vuelta
+                vals = _v2
             cur = d.setdefault('res', {}).setdefault(lot, {}).setdefault(tu, [''] * 20)
             nuevos = {}
             for p, (v, src) in sorted(vals.items()):
